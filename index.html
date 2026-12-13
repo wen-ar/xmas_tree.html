@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D Responsive ASCII Xmas Tree</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      background-color: #040609;
+      color: #a8b2d1;
+      font-family: 'Consolas', 'Courier New', monospace;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    /* 主容器：預設直式上下排列，寬螢幕/橫向自動切換為左右排列 */
+    .app-layout {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    .canvas-container {
+      position: relative;
+      flex: 1 1 auto;
+      min-width: 0;
+      min-height: 0;
+      background: radial-gradient(circle at 50% 45%, #0d1626 0%, #040609 80%);
+      overflow: hidden;
+    }
+
+    canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #glow {
+      filter: blur(4px);
+      mix-blend-mode: lighter;
+      opacity: 0.88;
+      pointer-events: none;
+    }
+
+    /* 程式碼抽屜：預設隱藏 */
+    .code-drawer {
+      display: none;
+      background: #06090e;
+      flex-direction: column;
+      overflow: hidden;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+
+    /* 直式畫面（手機直拿）展開程式碼：上下分屏 */
+    .app-layout.code-open .code-drawer {
+      display: flex;
+      width: 100%;
+      height: 40%;
+      border-top: 1px solid #1e293b;
+    }
+
+    /* 橫式畫面（電腦或手機橫放）展開程式碼：左右分屏 */
+    @media (orientation: landscape) and (min-width: 560px) {
+      .app-layout {
+        flex-direction: row;
+      }
+      .app-layout.code-open .code-drawer {
+        width: 38%;
+        max-width: 480px;
+        min-width: 280px;
+        height: 100%;
+        border-top: none;
+        border-left: 1px solid #1e293b;
+      }
+    }
+
+    .status-bar {
+      height: 32px;
+      background: #0d131d;
+      border-bottom: 1px solid #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      font-size: 12px;
+      color: #64748b;
+      flex-shrink: 0;
+    }
+    .status-bar span.file { color: #38bdf8; font-weight: bold; }
+    .status-bar span.mode { color: #4ade80; font-size: 11px; }
+
+    .code-panel {
+      flex: 1;
+      padding: 12px 14px;
+      font-size: 11.5px;
+      line-height: 1.5;
+      overflow: hidden;
+      color: #7dd3fc;
+    }
+
+    pre {
+      white-space: pre-wrap;
+      word-break: break-all;
+      margin: 0;
+    }
+
+    /* 懸浮控制按鈕（固定在畫布右下角，不遮擋程式碼） */
+    .controls {
+      position: absolute;
+      bottom: 14px;
+      right: 14px;
+      z-index: 20;
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn {
+      background: rgba(15, 23, 42, 0.8);
+      color: #cbd5e1;
+      border: 1px solid #334155;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      transition: all 0.2s ease;
+      user-select: none;
+    }
+
+    .btn:hover, .btn:active {
+      color: #38bdf8;
+      border-color: #38bdf8;
+      background: rgba(15, 23, 42, 0.95);
+    }
+  </style>
+</head>
+<body>
+
+<div class="app-layout" id="app-layout">
+  <div class="canvas-container" id="container">
+    <canvas id="view"></canvas>
+    <canvas id="glow"></canvas>
+
+    <div class="controls">
+      <button class="btn" id="replay-btn">↻ 重播</button>
+      <button class="btn" id="toggle-code-btn">&lt;/&gt; 程式碼</button>
+    </div>
+  </div>
+
+  <div class="code-drawer" id="code-drawer">
+    <div class="status-bar">
+      <span class="file">● xmas_tree_hd.js</span>
+      <span class="mode" id="layout-badge">PORTRAIT</span>
+      <span id="stats">0 PTS</span>
+    </div>
+    <div class="code-panel">
+      <pre id="code-scroll"></pre>
+    </div>
+  </div>
+</div>
+
+<script id="main-script">
+const appLayout = document.getElementById('app-layout');
+const container = document.getElementById('container');
+const viewCanvas = document.getElementById('view');
+const glowCanvas = document.getElementById('glow');
+const ctx = viewCanvas.getContext('2d');
+const glowCtx = glowCanvas.getContext('2d');
+const statsEl = document.getElementById('stats');
+const layoutBadgeEl = document.getElementById('layout-badge');
+const codeEl = document.getElementById('code-scroll');
+const toggleBtn = document.getElementById('toggle-code-btn');
+const replayBtn = document.getElementById('replay-btn');
+
+let isCodeOpen = false;
+
+toggleBtn.addEventListener('click', () => {
+  isCodeOpen = !isCodeOpen;
+  appLayout.classList.toggle('code-open', isCodeOpen);
+  toggleBtn.textContent = isCodeOpen ? '✕ 關閉程式碼' : '</> 程式碼';
+});
+
+replayBtn.addEventListener('click', () => {
+  startTime = performance.now();
+});
+
+const sourceLines = document.getElementById('main-script').textContent.trim().split('\n');
+let scrollOffset = 0;
+
+// 高密度 ASCII 網格參數
+const CELL_W = 4.6;
+const CELL_H = 7.2;
+let W = 0, H = 0, COLS = 0, ROWS = 0;
+
+function syncCanvasSize() {
+  const rect = container.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = rect.width;
+  H = rect.height;
+
+  viewCanvas.width = glowCanvas.width = Math.round(W * dpr);
+  viewCanvas.height = glowCanvas.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  glowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  COLS = Math.floor(W / CELL_W);
+  ROWS = Math.floor(H / CELL_H);
+
+  const isLandscape = window.innerWidth > window.innerHeight && window.innerWidth >= 560;
+  layoutBadgeEl.textContent = isLandscape ? 'SPLIT-H' : 'SPLIT-V';
+}
+
+// 使用 ResizeObserver 精準監聽容器每一次尺寸變動，徹底杜絕位移偏差
+const resizeObserver = new ResizeObserver(() => {
+  syncCanvasSize();
+});
+resizeObserver.observe(container);
+syncCanvasSize();
+
+const particles = [];
+const gifts = [];
+
+// 3D 模型幾何常數（用於精準計算自動置中邊界）
+const TOP_Y = -220;
+const TREE_H = 340;
+const TRUNK_H = 52;
+const GROUND_Y = TOP_Y + TREE_H + TRUNK_H; // +172
+const MODEL_MIN_Y = TOP_Y - 35;            // -255 (星星頂端)
+const MODEL_MAX_Y = GROUND_Y + 12;         // +184 (地面光環)
+const MODEL_MID_Y = (MODEL_MIN_Y + MODEL_MAX_Y) / 2; // -35.5
+const MODEL_TOTAL_H = MODEL_MAX_Y - MODEL_MIN_Y;     // 439
+const MODEL_TOTAL_W = 340;                           // 含外圍禮物盒最大直徑
+
+function bounceOut(t) {
+  const n1 = 7.5625;
+  const d1 = 2.75;
+  if (t < 1 / d1) return n1 * t * t;
+  if (t < 2 / d1) return n1 * (t -= 1.5 / d1) * t + 0.75;
+  if (t < 2.5 / d1) return n1 * (t -= 2.25 / d1) * t + 0.9375;
+  return n1 * (t -= 2.625 / d1) * t + 0.984375;
+}
+
+function initScene() {
+  particles.length = 0;
+  gifts.length = 0;
+  const maxRadius = 132;
+
+  // 1. 樹頂星星（融入 X, M, A, S, * 等字元）
+  for (let i = 0; i < 300; i++) {
+    const arm = i % 5;
+    const starAngle = (arm * Math.PI * 2) / 5 - Math.PI / 2;
+    const dist = Math.pow(Math.random(), 0.7) * 22;
+    const spread = (1 - dist / 22) * 5;
+    particles.push({
+      x: Math.cos(starAngle) * dist + (Math.random() - 0.5) * spread,
+      y: TOP_Y - 16 + Math.sin(starAngle) * dist + (Math.random() - 0.5) * spread,
+      z: (Math.random() - 0.5) * 10,
+      color: Math.random() > 0.25 ? '#fef08a' : '#facc15',
+      chars: ['✦', 'X', 'M', 'A', 'S', '*'],
+      birth: 0.01
+    });
+  }
+
+  // 2. 高密度聖誕樹主體（加入大小寫英文字母與符號混合）
+  const leafCharsBright = ['A', 'M', 'W', 'V', 'Y', 'T', 'X', '#', '*'];
+  const leafCharsMid    = ['w', 'v', 'm', 'n', 'x', 'k', 'y', '^', '+'];
+  const leafCharsDark   = ['i', 'l', 'r', 'c', 'e', 's', ':', '.'];
+
+  for (let i = 0; i < 8600; i++) {
+    const progress = Math.pow(Math.random(), 0.85);
+    const y = TOP_Y + progress * TREE_H;
+    const tiers = 7;
+    const tierPhase = (progress * tiers) % 1;
+    const rMax = progress * maxRadius * (0.72 + 0.34 * tierPhase);
+    const theta = Math.random() * Math.PI * 2;
+
+    const isInnerCore = Math.random() < 0.38;
+    const r = isInnerCore
+      ? rMax * (0.2 + Math.random() * 0.55)
+      : rMax * (0.88 + Math.random() * 0.14);
+
+    let leafColor = '#22c55e';
+    let charSet = leafCharsMid;
+
+    if (isInnerCore) {
+      leafColor = '#041f11';
+      charSet = ['.'];
+    } else if (tierPhase < 0.25) {
+      leafColor = '#14532d';
+      charSet = leafCharsDark;
+    } else if (Math.random() > 0.45) {
+      leafColor = '#16a34a';
+      charSet = leafCharsMid;
+    } else if (Math.random() > 0.72) {
+      leafColor = '#4ade80';
+      charSet = leafCharsBright;
+    }
+
+    particles.push({
+      x: Math.cos(theta) * r,
+      y: y,
+      z: Math.sin(theta) * r,
+      color: leafColor,
+      chars: charSet,
+      birth: progress * 0.72
+    });
+  }
+
+  // 3. 雙螺旋金色燈串與立體彩球（加入 O, o, Q, G, B 等字母）
+  for (let i = 0; i < 1400; i++) {
+    const progress = i / 1400;
+    const y = TOP_Y + 8 + progress * (TREE_H - 12);
+    const r = progress * maxRadius * 1.02;
+    const strand = i % 2 === 0 ? 0 : Math.PI;
+    const theta = progress * Math.PI * 11 + strand;
+
+    const isBulb = i % 16 === 0;
+    const bulbColors = ['#fb7185', '#38bdf8', '#facc15', '#e879f9', '#34d399'];
+
+    if (isBulb) {
+      const bColor = bulbColors[(i / 16) % bulbColors.length];
+      for (let b = 0; b < 6; b++) {
+        particles.push({
+          x: Math.cos(theta) * (r + 3) + (Math.random() - 0.5) * 4,
+          y: y + (Math.random() - 0.5) * 4,
+          z: Math.sin(theta) * (r + 3) + (Math.random() - 0.5) * 4,
+          color: bColor,
+          chars: ['O', 'Q', 'o', '●', '@'],
+          birth: 0.08 + progress * 0.72
+        });
+      }
+    } else {
+      particles.push({
+        x: Math.cos(theta) * r,
+        y: y,
+        z: Math.sin(theta) * r,
+        color: '#fde047',
+        chars: ['s', 'z', '~', '*', '+'],
+        birth: 0.08 + progress * 0.72
+      });
+    }
+  }
+
+  // 4. 樹幹（融入 I, H, T, l, | 等直向字元）
+  const trunkTop = TOP_Y + TREE_H;
+  for (let i = 0; i < 650; i++) {
+    const progress = Math.random();
+    const y = trunkTop + progress * TRUNK_H;
+    const theta = Math.random() * Math.PI * 2;
+    const r = 17 + Math.random() * 7;
+    particles.push({
+      x: Math.cos(theta) * r,
+      y: y,
+      z: Math.sin(theta) * r,
+      color: Math.random() > 0.3 ? '#92400e' : '#78350f',
+      chars: ['H', 'I', 'T', 'l', '|', '#'],
+      birth: 0.72 + progress * 0.12
+    });
+  }
+
+  // 5. 地面星塵光環（融入小寫字母點綴）
+  for (let i = 0; i < 550; i++) {
+    const theta = Math.random() * Math.PI * 2;
+    const r = 48 + Math.random() * 155;
+    particles.push({
+      x: Math.cos(theta) * r,
+      y: GROUND_Y + 2,
+      z: Math.sin(theta) * r,
+      color: Math.random() > 0.3 ? '#1e3a5f' : '#38bdf8',
+      chars: ['.', 'o', 'x', '·', '+'],
+      birth: 0.75 + Math.random() * 0.2
+    });
+  }
+
+  // 6. 大尺寸、帶高光稜邊的 3D 禮物盒（融入 G, I, F, T, B, X 等字母）
+  const giftSpecs = [
+    { angle: 0.25, dist: 122, w: 46, h: 40, d: 46, box: '#f43f5e', edge: '#fda4af', ribbon: '#fef08a', delay: 3.0 },
+    { angle: 1.50, dist: 128, w: 40, h: 48, d: 40, box: '#3b82f6', edge: '#93c5fd', ribbon: '#ffffff', delay: 3.4 },
+    { angle: 2.75, dist: 118, w: 50, h: 36, d: 44, box: '#8b5cf6', edge: '#c4b5fd', ribbon: '#facc15', delay: 3.8 },
+    { angle: 4.00, dist: 130, w: 42, h: 42, d: 42, box: '#10b981', edge: '#6ee7b7', ribbon: '#fb7185', delay: 4.2 },
+    { angle: 5.20, dist: 124, w: 44, h: 38, d: 48, box: '#f59e0b', edge: '#fcd34d', ribbon: '#38bdf8', delay: 4.6 }
+  ];
+
+  giftSpecs.forEach(spec => {
+    const boxParticles = [];
+    const step = 2.6;
+    const hw = spec.w / 2;
+    const hd = spec.d / 2;
+
+    for (let x = -hw; x <= hw; x += step) {
+      for (let y = 0; y <= spec.h; y += step) {
+        for (let z = -hd; z <= hd; z += step) {
+          const onX = Math.abs(Math.abs(x) - hw) < step;
+          const onY = y < step || Math.abs(y - spec.h) < step;
+          const onZ = Math.abs(Math.abs(z) - hd) < step;
+          if (!onX && !onY && !onZ) continue;
+
+          const isEdge = (onX && onY) || (onY && onZ) || (onX && onZ);
+          const isRibbon = (Math.abs(x) < 5.5) || (Math.abs(z) < 5.5);
+
+          let pColor = spec.box;
+          let pChars = ['G', 'I', 'F', 'T', 'b', 'g'];
+
+          if (isRibbon) {
+            pColor = spec.ribbon;
+            pChars = ['R', 'B', 'X', '#', '@'];
+          } else if (isEdge) {
+            pColor = spec.edge;
+            pChars = ['+', 'E', 'L', '#'];
+          }
+
+          boxParticles.push({
+            lx: x,
+            ly: -y,
+            lz: z,
+            color: pColor,
+            chars: pChars
+          });
+        }
+      }
+    }
+
+    // 頂部雙環立體蝴蝶結
+    for (let b = 0; b < 44; b++) {
+      const a = (b / 44) * Math.PI * 2;
+      const bowR = 9 + Math.abs(Math.sin(a * 2)) * 5;
+      boxParticles.push({
+        lx: Math.cos(a) * bowR,
+        ly: -spec.h - 4 - Math.abs(Math.sin(a * 2)) * 6,
+        lz: Math.sin(a) * bowR,
+        color: spec.ribbon,
+        chars: ['B', 'o', 'w', '✦']
+      });
+    }
+
+    gifts.push({
+      cx: Math.cos(spec.angle) * spec.dist,
+      cz: Math.sin(spec.angle) * spec.dist,
+      groundY: GROUND_Y,
+      delay: spec.delay,
+      particles: boxParticles
+    });
+  });
+}
+
+initScene();
+
+let startTime = performance.now();
+let rotation = 0;
+
+function render(now) {
+  if (W === 0 || H === 0) {
+    requestAnimationFrame(render);
+    return;
+  }
+
+  const elapsed = (now - startTime) / 1000;
+  const growth = Math.min(1, elapsed / 3.3);
+  rotation += 0.015;
+
+  const zBuffer = new Float32Array(COLS * ROWS).fill(-9999);
+  const charGrid = new Array(COLS * ROWS).fill(null);
+
+  const cosR = Math.cos(rotation);
+  const sinR = Math.sin(rotation);
+
+  // 動態邊界框縮放與精準幾何置中（保證無論螢幕比例或開關面板都不會位移）
+  const padW = W * 0.88;
+  const padH = H * 0.84;
+  const scaleFactor = Math.min(padW / MODEL_TOTAL_W, padH / MODEL_TOTAL_H);
+  const fov = 480;
+  // 扣除底部按鈕區域微調垂直中心，使視覺重心完美居中
+  const visualCenterY = H * 0.47 - MODEL_MID_Y * scaleFactor;
+
+  let activeCount = 0;
+
+  function plot3D(x, y, z, color, chars) {
+    const rx = x * cosR - z * sinR;
+    const rz = x * sinR + z * cosR;
+    const depth = fov + rz;
+    if (depth <= 20) return;
+
+    const scale = (fov / depth) * scaleFactor;
+    const screenX = W / 2 + rx * scale;
+    const screenY = visualCenterY + y * scale;
+
+    const col = Math.floor(screenX / CELL_W);
+    const row = Math.floor(screenY / CELL_H);
+
+    if (col >= 0 && col < COLS && row >= 0 && row < ROWS) {
+      const idx = row * COLS + col;
+      if (rz > zBuffer[idx]) {
+        zBuffer[idx] = rz;
+        // 結合深度與座標雜湊挑選大小寫字母與符號，讓紋理更豐富自然
+        const hash = Math.abs(Math.floor(x * 7 + y * 13 + z * 19));
+        const depthBias = Math.floor(((rz + 170) / 340) * chars.length);
+        const charIdx = (hash + Math.max(0, depthBias)) % chars.length;
+
+        charGrid[idx] = {
+          ch: chars[charIdx],
+          color: color
+        };
+      }
+    }
+  }
+
+  // 繪製聖誕樹與地面
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    if (p.birth > growth) continue;
+    activeCount++;
+    plot3D(p.x, p.y, p.z, p.color, p.chars);
+  }
+
+  // 繪製從上方掉落並彈跳的 3D 禮物盒
+  for (let g = 0; g < gifts.length; g++) {
+    const gift = gifts[g];
+    if (elapsed < gift.delay) continue;
+
+    const dropDuration = 1.15;
+    const t = Math.min(1, (elapsed - gift.delay) / dropDuration);
+    const eased = bounceOut(t);
+    const startY = TOP_Y - 180;
+    const currentBaseY = startY + (gift.groundY - startY) * eased;
+
+    for (let j = 0; j < gift.particles.length; j++) {
+      const gp = gift.particles[j];
+      activeCount++;
+      plot3D(
+        gift.cx + gp.lx,
+        currentBaseY + gp.ly,
+        gift.cz + gp.lz,
+        gp.color,
+        gp.chars
+      );
+    }
+  }
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = 'bold 7.2px Consolas, "Courier New", monospace';
+  ctx.textBaseline = 'top';
+
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const cell = charGrid[r * COLS + c];
+      if (cell) {
+        ctx.fillStyle = cell.color;
+        ctx.fillText(cell.ch, c * CELL_W, r * CELL_H);
+      }
+    }
+  }
+
+  glowCtx.clearRect(0, 0, W, H);
+  glowCtx.drawImage(viewCanvas, 0, 0, W, H);
+
+  if (isCodeOpen) {
+    statsEl.textContent = `${activeCount} PTS`;
+    if (Math.floor(now / 65) !== scrollOffset) {
+      scrollOffset = Math.floor(now / 65);
+      const startLine = scrollOffset % sourceLines.length;
+      const visibleLines = Math.max(8, Math.floor((codeEl.parentElement.clientHeight - 20) / 17));
+      const visible = [];
+      for (let k = 0; k < visibleLines; k++) {
+        const lineNo = (startLine + k) % sourceLines.length;
+        visible.push(`${String(lineNo + 1).padStart(3, '0')} | ${sourceLines[lineNo]}`);
+      }
+      codeEl.textContent = visible.join('\n');
+    }
+  }
+
+  requestAnimationFrame(render);
+}
+
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
